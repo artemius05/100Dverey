@@ -1,0 +1,16 @@
+/* V31: encrypted per-account IndexedDB cache. No Supabase password or token on disk. */
+(function(root){'use strict';
+const enc=new TextEncoder(),dec=new TextDecoder(), clone=v=>structuredClone(v);
+const dbName='100dverey_v31_offline';
+let opening;
+function open(){if(!opening)opening=new Promise((resolve,reject)=>{const req=indexedDB.open(dbName,1);req.onupgradeneeded=()=>req.result.createObjectStore('accounts',{keyPath:'id'});req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);}).catch(e=>{opening=null;throw e});return opening}
+async function get(id){const db=await open();return new Promise((resolve,reject)=>{const r=db.transaction('accounts').objectStore('accounts').get(id);r.onsuccess=()=>resolve(r.result||null);r.onerror=()=>reject(r.error)})}
+async function cas(id,expected,value){const db=await open();return new Promise((resolve,reject)=>{const tx=db.transaction('accounts','readwrite'),s=tx.objectStore('accounts'),r=s.get(id);let conflict=false;r.onsuccess=()=>{if((r.result?.stamp||null)!==expected){conflict=true;tx.abort();return}value?s.put(value):s.delete(id)};tx.oncomplete=()=>resolve();tx.onabort=()=>reject(Error(conflict?'Локальна база змінена в іншій вкладці. Зміни не збережено. Увійдіть повторно.':(tx.error?.message||'Локальне збереження не вдалося.')));tx.onerror=()=>{};})}
+const random=n=>crypto.getRandomValues(new Uint8Array(n));
+async function derive(password,salt){const raw=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveKey']);return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},raw,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
+async function unlock(id,password,create=false){if(!root.isSecureContext||!crypto.subtle)throw Error('Офлайн-сховище потребує HTTPS або localhost.');const row=await get(id);if(!row&&!create)return null;const salt=row?.salt||random(16),key=await derive(password,salt);let data=null,stamp=row?.stamp||null;if(row){try{data=JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:row.iv,additionalData:enc.encode(id)},key,row.cipher)))}catch{throw Error('Не вдалося відкрити локальну базу: перевірте пароль. Якщо пароль змінено, потрібен старий пароль для незбережених змін.')}}return {id,get data(){return data},async write(next){const iv=random(12),cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(id)},key,enc.encode(JSON.stringify(next))),newStamp=crypto.randomUUID();await cas(id,stamp,{id,salt,iv,cipher,stamp:newStamp});stamp=newStamp;data=clone(next)}}}
+function same(a,b){if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;const ak=Object.keys(a),bk=Object.keys(b);return ak.length===bk.length&&ak.every(k=>Object.hasOwn(b,k)&&same(a[k],b[k]))}
+// Revision checked: a lost HTTP response can be retried without duplicate write.
+function decide(cache,remote){if(!cache?.dirty)return 'pull';if(!remote)return 'conflict';if(same(cache.payload,remote.payload))return 'ack';return remote.revision===cache.baseRevision?'push':'conflict'}
+root.DoorOffline={unlock,same,decide,exists:async id=>!!await get(id)};
+})(globalThis);
