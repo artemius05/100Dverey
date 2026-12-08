@@ -1,5 +1,5 @@
 'use strict';importScripts('./pwa-assets.js');
-const VERSION='106',base=self.registration.scope,SHELL='100dverey-shell:'+base+':v106',LIBS='door-libs-v31.1';
+const VERSION='109',base=self.registration.scope,SHELL='100dverey-shell:'+base+':v109',LIBS='door-libs-v31.1';
 const files=['index.html','cloud-config.js','offline-store.js','pwa-assets.js','manifest.webmanifest','icon-192.png','icon-512.png','apple-touch-icon.png','print-v86.js'];
 const urls=new Set(files.map(x=>new URL(x,base).href));
 // Stage the complete release before it can replace the active worker.
